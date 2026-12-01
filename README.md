@@ -96,8 +96,6 @@ weapon-detector/
 ├── model/            Put mobilenetv2_weapon_classifier.keras here
 ├── templates/        base.html, index.html
 ├── static/           style.css, script.js
-├── alerts/           Alert snapshots (created automatically)
-└── uploads/          Temporary video uploads (deleted after analysis)
 ```
 
 ## Settings in detector.py

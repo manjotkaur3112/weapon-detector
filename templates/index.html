@@ -1,0 +1,261 @@
+{% extends "base.html" %}
+
+{% block content %}
+
+<!-- =====================================================
+     LIVE STREAM
+     ===================================================== -->
+<section class="view live" id="view-live" aria-labelledby="tab-live-title">
+    <h1 class="visually-hidden" id="tab-live-title">Live stream</h1>
+    <div class="view-heading">
+        <span class="view-kicker">Real-time screening</span>
+        <h2>Live camera monitoring</h2>
+        <p>Connect a webcam or network camera to monitor scores and review confirmed alerts.</p>
+    </div>
+
+    <!-- Connect -->
+    <div class="card area-connect">
+        <h2>Camera</h2>
+        <p class="muted">Stream from a phone or IP camera using its RTSP address.</p>
+
+        <form id="liveForm" autocomplete="off">
+            <label for="sourceInput">Stream address</label>
+            <input id="sourceInput" type="text" inputmode="url" spellcheck="false"
+                   placeholder="rtsp://192.168.1.23:8080/h264_ulaw.sdp">
+
+            <div class="chips" aria-label="Quick fill">
+                <button type="button" class="chip" data-fill="0">This computer’s webcam</button>
+                <button type="button" class="chip" data-fill="rtsp://192.168.1.23:8080/h264_ulaw.sdp">Example phone address</button>
+            </div>
+
+            <div class="button-row">
+                <button type="submit" class="btn primary" id="startBtn">
+                    <svg class="icon"><use href="#i-camera"/></svg>
+                    Start screening
+                </button>
+                <button type="button" class="btn" id="stopBtn" disabled>Stop</button>
+            </div>
+        </form>
+
+        <p class="form-error hidden" id="liveError" role="alert"></p>
+
+        <details class="guide">
+            <summary>Use your phone as the camera</summary>
+            <ol>
+                <li>Put the phone and this computer on the same Wi-Fi network.</li>
+                <li>Install an IP camera app on the phone that offers an RTSP address (for example IP Webcam on Android) and start its server.</li>
+                <li>Copy the RTSP address the app shows. It looks like the example above.</li>
+                <li>Paste it into <em>Stream address</em> and select <em>Start screening</em>.</li>
+            </ol>
+            <p class="muted small">
+                To watch this page on the phone itself, open
+                <strong id="networkUrl">the network address shown in the terminal</strong>.
+                If the RTSP address does not connect, try the app’s http:// video address instead.
+            </p>
+        </details>
+    </div>
+
+    <!-- Video + verdict + trace -->
+    <div class="card stage-card area-stage" id="stageCard" data-verdict="idle">
+        <div class="stage" id="stage">
+            <img id="liveImg" alt="Live camera view" class="hidden">
+
+            <div class="stage-empty" id="stageEmpty">
+                <svg class="icon xl"><use href="#i-camera"/></svg>
+                <p id="stageEmptyTitle"><strong>No camera connected</strong></p>
+                <p class="muted" id="stageEmptyText">Enter a stream address and select Start screening.</p>
+            </div>
+
+            <div class="stage-badges hidden" id="stageBadges">
+                <span class="badge" id="stateBadge">Connecting</span>
+                <span class="badge subtle" id="statsBadge"></span>
+            </div>
+        </div>
+
+        <div class="verdict" id="verdict" data-state="idle">
+            <svg class="icon verdict-icon" id="verdictIcon"><use href="#i-idle"/></svg>
+            <div class="verdict-text">
+                <p class="verdict-title" id="verdictTitle" aria-live="polite">Not monitoring</p>
+                <p class="verdict-sub" id="verdictSub">Connect a camera to begin.</p>
+            </div>
+            <p class="verdict-score" id="verdictScore"><span id="scoreValue">--</span><small>weapon probability</small></p>
+        </div>
+
+        <div class="trace-wrap">
+            <div class="trace-head">
+                <h3>Weapon score, last 30 seconds</h3>
+                <span class="muted small" id="traceLegend"></span>
+            </div>
+            <canvas id="trace" height="150" aria-label="Chart of the weapon probability over the last 30 seconds, with the alert threshold as a line"></canvas>
+        </div>
+    </div>
+
+    <!-- Sensitivity -->
+    <div class="card area-sens">
+        <h2>Sensitivity</h2>
+
+        <label for="thresholdLive">Alert threshold <output class="js-threshold-value">0.80</output></label>
+        <input type="range" id="thresholdLive" class="js-threshold" min="0.05" max="0.99" step="0.01" value="0.80">
+        <div class="range-scale"><span>More alerts</span><span>Fewer false alarms</span></div>
+
+        <label for="confirmSelect">Confirm before alerting</label>
+        <select id="confirmSelect">
+            <option value="1,1">1 of 1 check (fastest)</option>
+            <option value="2,3">2 of the last 3 checks</option>
+            <option value="3,5" selected>3 of the last 5 checks</option>
+            <option value="4,6">4 of the last 6 checks</option>
+            <option value="5,8">5 of the last 8 checks (steadiest)</option>
+        </select>
+        <p class="muted small">Checks run about four times a second. Waiting for several hits in a row stops a single odd frame from raising an alert.</p>
+    </div>
+
+    <!-- Alerts -->
+    <div class="card area-alerts">
+        <div class="card-head">
+            <h2>Alerts <span class="count" id="alertCount">0</span></h2>
+            <button type="button" class="btn small" id="clearAlerts" disabled>Clear</button>
+        </div>
+
+        <ul class="alert-list" id="alertList"></ul>
+        <p class="muted empty" id="alertEmpty">No alerts yet. When an alert is confirmed, a snapshot is saved here.</p>
+    </div>
+</section>
+
+
+<!-- =====================================================
+     IMAGE
+     ===================================================== -->
+<section class="view hidden" id="view-image" aria-labelledby="tab-image-title">
+    <h1 class="visually-hidden" id="tab-image-title">Check an image</h1>
+    <div class="view-heading">
+        <span class="view-kicker">Single image analysis</span>
+        <h2>Inspect an image</h2>
+        <p>Upload a still image to receive a score and compare it with your alert threshold.</p>
+    </div>
+
+    <div class="two-col">
+        <div class="card">
+            <div class="card-head">
+                <h2>Image</h2>
+                <label class="btn small" id="imageAgain" for="imageFile">Choose another</label>
+            </div>
+
+            <label class="dropzone" id="imageDrop" for="imageFile">
+                <input type="file" id="imageFile" accept=".jpg,.jpeg,.png,.bmp,.webp">
+                <img id="imagePreview" class="preview hidden" alt="Selected image">
+                <span class="drop-hint" id="imageHint">
+                    <svg class="icon xl"><use href="#i-upload"/></svg>
+                    <strong>Choose an image or drop it here</strong>
+                    <span class="muted">JPG, PNG, BMP or WebP</span>
+                </span>
+            </label>
+        </div>
+
+        <div class="card result-card" id="imageResult" data-state="idle">
+            <h2>Result</h2>
+
+            <div class="verdict flat" id="imageVerdict" data-state="idle">
+                <svg class="icon verdict-icon"><use href="#i-idle"/></svg>
+                <div class="verdict-text">
+                    <p class="verdict-title" id="imageTitle">Waiting for an image</p>
+                    <p class="verdict-sub" id="imageSub">The result appears here.</p>
+                </div>
+                <p class="verdict-score"><span id="imageScore">--</span><small>weapon probability</small></p>
+            </div>
+
+            <div class="meter" id="imageMeter" aria-hidden="true">
+                <div class="meter-fill" id="imageMeterFill"></div>
+                <div class="meter-tick" id="imageMeterTick"><span>Threshold</span></div>
+            </div>
+
+            <label for="thresholdImage">Alert threshold <output class="js-threshold-value">0.80</output></label>
+            <input type="range" id="thresholdImage" class="js-threshold" min="0.05" max="0.99" step="0.01" value="0.80">
+            <p class="muted small">The image is scored once. Moving the threshold re-reads the same score.</p>
+
+            <dl class="facts hidden" id="imageFacts">
+                <div><dt>Size</dt><dd id="imageSize">--</dd></div>
+                <div><dt>Scoring time</dt><dd id="imageTime">--</dd></div>
+            </dl>
+
+            <p class="form-error hidden" id="imageError" role="alert"></p>
+        </div>
+    </div>
+</section>
+
+
+<!-- =====================================================
+     VIDEO
+     ===================================================== -->
+<section class="view hidden" id="view-video" aria-labelledby="tab-video-title">
+    <h1 class="visually-hidden" id="tab-video-title">Check a video</h1>
+    <div class="view-heading">
+        <span class="view-kicker">Video analysis</span>
+        <h2>Review a recording</h2>
+        <p>Analyze sampled frames, explore the score timeline, and jump to notable moments.</p>
+    </div>
+
+    <div class="two-col video-layout">
+        <div class="card">
+            <div class="card-head">
+                <h2>Video</h2>
+                <label class="btn small" id="videoAgain" for="videoFile">Choose another</label>
+            </div>
+
+            <label class="dropzone" id="videoDrop" for="videoFile">
+                <input type="file" id="videoFile" accept=".mp4,.avi,.mov,.mkv,.webm">
+                <video id="videoPlayer" class="preview hidden" controls playsinline></video>
+                <span class="drop-hint" id="videoHint">
+                    <svg class="icon xl"><use href="#i-upload"/></svg>
+                    <strong>Choose a video or drop it here</strong>
+                    <span class="muted">MP4, AVI, MOV, MKV or WebM, up to 100 MB</span>
+                </span>
+                <span class="busy hidden" id="videoBusy">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <strong>Analysing frames</strong>
+                    <span class="muted">Longer videos take a little more time.</span>
+                </span>
+            </label>
+            <p class="muted small hidden" id="videoPlayNote">This browser cannot play this file type, but the analysis below is still valid.</p>
+        </div>
+
+        <div class="card result-card" id="videoResult" data-state="idle">
+            <h2>Result</h2>
+
+            <div class="verdict flat" id="videoVerdict" data-state="idle">
+                <svg class="icon verdict-icon"><use href="#i-idle"/></svg>
+                <div class="verdict-text">
+                    <p class="verdict-title" id="videoTitle">Waiting for a video</p>
+                    <p class="verdict-sub" id="videoSub">The timeline appears here.</p>
+                </div>
+                <p class="verdict-score"><span id="videoPeak">--</span><small>highest probability</small></p>
+            </div>
+
+            <div class="trace-wrap flush">
+                <div class="trace-head">
+                    <h3>Score across the video</h3>
+                    <span class="muted small" id="timelineHint">Select a point to jump there</span>
+                </div>
+                <canvas id="timeline" height="150" aria-label="Chart of the weapon probability across the video. Select a point to jump to that moment."></canvas>
+            </div>
+
+            <label for="thresholdVideo">Alert threshold <output class="js-threshold-value">0.80</output></label>
+            <input type="range" id="thresholdVideo" class="js-threshold" min="0.05" max="0.99" step="0.01" value="0.80">
+
+            <dl class="facts hidden" id="videoFacts">
+                <div><dt>Length</dt><dd id="videoLength">--</dd></div>
+                <div><dt>Frames checked</dt><dd id="videoChecked">--</dd></div>
+                <div><dt>Frames flagged</dt><dd id="videoFlagged">--</dd></div>
+            </dl>
+
+            <p class="form-error hidden" id="videoError" role="alert"></p>
+        </div>
+    </div>
+
+    <div class="card hidden" id="flaggedCard">
+        <h2>Highest-scoring moments</h2>
+        <p class="muted small" id="flaggedNote"></p>
+        <ul class="moments" id="momentList"></ul>
+    </div>
+</section>
+
+{% endblock %}

@@ -1,0 +1,274 @@
+"""
+app.py
+======
+Flask web server for the Low-False-Positive Weapon Detector.
+
+Run:  python app.py
+Then open http://127.0.0.1:5000  (or the network address printed in the terminal
+to open the same page on your phone).
+"""
+
+import os
+import time
+import uuid
+from urllib.parse import urlparse
+
+import cv2
+import numpy as np
+from flask import (
+    Flask,
+    Response,
+    jsonify,
+    render_template,
+    request,
+    send_from_directory,
+)
+
+from detector import (
+    ALERT_DIR,
+    BASE_DIR,
+    DEFAULT_THRESHOLD,
+    StreamMonitor,
+    WeaponClassifier,
+    analyse_video,
+    lan_ip,
+)
+
+
+
+UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024   
+
+IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "bmp", "webp"}
+VIDEO_EXTENSIONS = {"mp4", "avi", "mov", "mkv", "webm"}
+
+classifier = WeaponClassifier()
+monitor = StreamMonitor(classifier)
+
+
+
+def allowed_file(filename, extensions):
+
+    return "." in filename and filename.rsplit(".", 1)[1].lower() in extensions
+
+
+def parse_source(text):
+    """
+    Turn what the user typed into something OpenCV can open.
+        "0"                      -> webcam of the computer running this server
+        "rtsp://192.168.1.5:..." -> live stream from a phone or IP camera
+        "http://192.168.1.5:..." -> MJPEG stream (fallback for some phone apps)
+    """
+
+    text = (text or "").strip()
+
+    if text.isdigit():
+        return int(text)
+
+    parsed = urlparse(text)
+
+    if parsed.scheme.lower() in {"rtsp", "rtsps", "rtmp", "http", "https"} and parsed.netloc:
+        return text
+
+    raise ValueError(
+        "Enter an address that starts with rtsp:// (or http://), "
+        "for example rtsp://192.168.1.23:8080/h264_ulaw.sdp. "
+        "Use 0 for this computer's webcam."
+    )
+
+
+def model_unavailable():
+
+    return jsonify({"error": classifier.error or "The model is not loaded."}), 503
+
+
+
+@app.route("/")
+def home():
+
+    return render_template("index.html")
+
+
+@app.route("/api/info")
+def info():
+
+    port = request.host.split(":")[-1] if ":" in request.host else "5000"
+
+    return jsonify({
+        "model_ready": classifier.ready,
+        "model_error": classifier.error,
+        "model_file": classifier.path.name,
+        "image_size": classifier.image_size,
+        "default_threshold": DEFAULT_THRESHOLD,
+        "network_url": f"http://{lan_ip()}:{port}",
+    })
+
+
+
+@app.route("/api/image", methods=["POST"])
+def check_image():
+
+    if not classifier.ready:
+        return model_unavailable()
+
+    file = request.files.get("file")
+
+    if file is None or not file.filename:
+        return jsonify({"error": "Please choose an image."}), 400
+
+    if not allowed_file(file.filename, IMAGE_EXTENSIONS):
+        return jsonify({"error": "Use a JPG, PNG, BMP or WebP image."}), 400
+
+    data = np.frombuffer(file.read(), np.uint8)
+    image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+    if image is None:
+        return jsonify({"error": "This image could not be read."}), 400
+
+    started = time.time()
+    probability = classifier.predict(image)
+
+    return jsonify({
+        "probability": round(probability, 4),
+        "width": image.shape[1],
+        "height": image.shape[0],
+        "inference_ms": round((time.time() - started) * 1000),
+    })
+
+
+
+@app.route("/api/video", methods=["POST"])
+def check_video():
+
+    if not classifier.ready:
+        return model_unavailable()
+
+    file = request.files.get("file")
+
+    if file is None or not file.filename:
+        return jsonify({"error": "Please choose a video."}), 400
+
+    if not allowed_file(file.filename, VIDEO_EXTENSIONS):
+        return jsonify({"error": "Use an MP4, AVI, MOV, MKV or WebM video."}), 400
+
+    extension = os.path.splitext(file.filename)[1].lower()
+    path = os.path.join(UPLOAD_FOLDER, uuid.uuid4().hex + extension)
+
+    file.save(path)
+
+    try:
+        return jsonify(analyse_video(path, classifier))
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    finally:
+        os.remove(path)     
+
+
+@app.route("/api/live/start", methods=["POST"])
+def live_start():
+
+    if not classifier.ready:
+        return model_unavailable()
+
+    body = request.get_json(silent=True) or {}
+
+    try:
+        source = parse_source(body.get("source"))
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    if "threshold" in body:
+        monitor.update_settings(threshold=body["threshold"])
+
+    monitor.start(source)
+
+    return jsonify(monitor.status())
+
+
+@app.route("/api/live/stop", methods=["POST"])
+def live_stop():
+
+    monitor.stop()
+
+    return jsonify(monitor.status())
+
+
+@app.route("/api/live/status")
+def live_status():
+
+    return jsonify(monitor.status())
+
+
+@app.route("/api/live/settings", methods=["POST"])
+def live_settings():
+
+    body = request.get_json(silent=True) or {}
+
+    try:
+        settings = monitor.update_settings(
+            threshold=body.get("threshold"),
+            confirm_hits=body.get("confirm_hits"),
+            confirm_window=body.get("confirm_window"),
+        )
+    except (TypeError, ValueError):
+        return jsonify({"error": "Invalid settings."}), 400
+
+    return jsonify(settings)
+
+
+@app.route("/live.mjpg")
+def live_video():
+    """Annotated live video. The <img> tag in the page shows it directly."""
+
+    return Response(
+        monitor.frames(),
+        mimetype="multipart/x-mixed-replace; boundary=frame",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+
+@app.route("/api/alerts")
+def alerts():
+
+    return jsonify({
+        "version": monitor.alerts_version,
+        "alerts": monitor.alerts,
+    })
+
+
+@app.route("/api/alerts/clear", methods=["POST"])
+def alerts_clear():
+
+    monitor.clear_alerts()
+
+    return jsonify({"version": monitor.alerts_version, "alerts": []})
+
+
+@app.route("/alerts/<path:filename>")
+def alert_picture(filename):
+
+    return send_from_directory(ALERT_DIR, filename)
+
+
+@app.errorhandler(413)
+def file_too_large(error):
+
+    return jsonify({"error": "The file is larger than 100 MB."}), 413
+
+
+if __name__ == "__main__":
+
+    print("\n  Weapon Detector is running")
+    print("  This computer : http://127.0.0.1:5000")
+    print(f"  Phone / LAN   : http://{lan_ip()}:5000\n")
+
+    if not classifier.ready:
+        print(f"  WARNING: {classifier.error}\n")
+
+    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)

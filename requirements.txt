@@ -4,3 +4,4 @@ tensorflow>=2.16
 Flask>=3.0
 numpy>=1.26
 opencv-python>=4.9
+gunicorn

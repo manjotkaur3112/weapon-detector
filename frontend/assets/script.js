@@ -36,6 +36,12 @@ const state = {
     imageScore: null,
     video: null,                 // result of the last video analysis
     videoHover: null,
+
+    browserStream: null,
+    browserVideo: null,
+    browserCanvas: null,
+    browserTimer: null,
+    browserSending: false,
 };
 
 function store(key, value) {
@@ -442,6 +448,7 @@ document.querySelectorAll(".chip").forEach((chip) => {
     });
 });
 
+
 liveForm.addEventListener("submit", async (event) => {
 
     event.preventDefault();
@@ -450,7 +457,10 @@ liveForm.addEventListener("submit", async (event) => {
     const source = sourceInput.value.trim();
 
     if (!source) {
-        showError("liveError", "Enter the RTSP address from your camera app, or 0 for this computer’s webcam.");
+        showError(
+            "liveError",
+            "Enter 'browser' for your browser webcam, or enter an RTSP stream URL."
+        );
         sourceInput.focus();
         return;
     }
@@ -464,12 +474,19 @@ liveForm.addEventListener("submit", async (event) => {
             confirm_window: state.confirmWindow,
         });
 
+        if (source.toLowerCase() === "browser") {
+            await startBrowserCamera();
+            store("source", "browser");
+            return;
+        }
+
         await postJson("/api/live/start", { source });
 
         store("source", source);
         beginLive();
 
     } catch (error) {
+        stopBrowserCamera();
         showError("liveError", error.message);
         $("startBtn").disabled = false;
     }
@@ -502,7 +519,161 @@ function beginLive() {
     pollStatus();
 }
 
+
+async function startBrowserCamera() {
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error(
+            "Your browser does not support camera access. Use HTTPS and a supported browser."
+        );
+    }
+
+    // Ask the user for permission to access their webcam.
+    state.browserStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+            facingMode: "user"
+        },
+        audio: false
+    });
+
+    const video = document.createElement("video");
+
+    video.autoplay = true;
+    video.muted = true;
+    video.playsInline = true;
+
+    video.style.width = "100%";
+    video.style.height = "100%";
+    video.style.objectFit = "contain";
+
+    video.srcObject = state.browserStream;
+
+    // Place the camera preview next to the existing MJPEG image.
+    const liveImg = $("liveImg");
+    liveImg.parentNode.insertBefore(video, liveImg);
+
+    state.browserVideo = video;
+    state.browserCanvas = document.createElement("canvas");
+
+    await video.play();
+
+    await postJson("/api/live/browser/start", {});
+
+    state.liveRunning = true;
+    state.hasFrame = false;
+    state.history = [];
+
+    sourceInput.disabled = true;
+    $("startBtn").disabled = true;
+    $("stopBtn").disabled = false;
+
+    liveImg.classList.add("hidden");
+    video.classList.remove("hidden");
+
+    renderLiveIdle("connecting", "Browser camera connected. Waiting for prediction.");
+
+    clearInterval(state.pollTimer);
+    state.pollTimer = setInterval(pollStatus, 1000);
+
+    clearInterval(state.browserTimer);
+
+    // Send one camera frame approximately every 600 milliseconds.
+    state.browserTimer = setInterval(sendBrowserFrame, 600);
+}
+
+
+async function sendBrowserFrame() {
+
+    const video = state.browserVideo;
+    const canvas = state.browserCanvas;
+
+    if (
+        !state.browserStream ||
+        !video ||
+        !canvas ||
+        video.readyState < 2 ||
+        state.browserSending
+    ) {
+        return;
+    }
+
+    state.browserSending = true;
+
+    try {
+        const originalWidth = video.videoWidth;
+        const originalHeight = video.videoHeight;
+
+        if (!originalWidth || !originalHeight) return;
+
+        const scale = Math.min(1, 640 / originalWidth);
+
+        canvas.width = Math.round(originalWidth * scale);
+        canvas.height = Math.round(originalHeight * scale);
+
+        const context = canvas.getContext("2d");
+
+        context.drawImage(
+            video,
+            0,
+            0,
+            canvas.width,
+            canvas.height
+        );
+
+        const blob = await new Promise((resolve) => {
+            canvas.toBlob(resolve, "image/jpeg", 0.75);
+        });
+
+        if (!blob) {
+            throw new Error("Could not capture a camera frame.");
+        }
+
+        const body = new FormData();
+        body.append("frame", blob, "camera.jpg");
+
+        const result = await api("/api/live/frame", {
+            method: "POST",
+            body
+        });
+
+        applyStatus(result);
+
+    } catch (error) {
+        showError("liveError", error.message);
+
+    } finally {
+        state.browserSending = false;
+    }
+}
+
+
+function stopBrowserCamera() {
+
+    clearInterval(state.browserTimer);
+    state.browserTimer = null;
+
+    if (state.browserStream) {
+        state.browserStream.getTracks().forEach((track) => track.stop());
+        state.browserStream = null;
+    }
+
+    if (state.browserVideo) {
+        state.browserVideo.pause();
+        state.browserVideo.srcObject = null;
+        state.browserVideo.remove();
+        state.browserVideo = null;
+    }
+
+    state.browserCanvas = null;
+    state.browserSending = false;
+}
+
+
 function endLive() {
+
+    stopBrowserCamera();
 
     state.liveRunning = false;
     state.hasFrame = false;
@@ -595,8 +766,14 @@ function applyStatus(data) {
     }
 
     // frames are arriving: show the video and the verdict
-    $("liveImg").classList.remove("hidden");
-    $("stageEmpty").classList.add("hidden");
+    if (state.browserVideo) {
+          state.browserVideo.classList.remove("hidden");
+          $("liveImg").classList.add("hidden");
+   } else {
+          $("liveImg").classList.remove("hidden");
+   }
+      
+   $("stageEmpty").classList.add("hidden");
     $("stageBadges").classList.remove("hidden");
 
     const badge = $("stateBadge");

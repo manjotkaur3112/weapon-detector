@@ -23,6 +23,8 @@ from flask import (
     send_from_directory,
 )
 
+from flask_cors import CORS
+
 from detector import (
     ALERT_DIR,
     BASE_DIR,

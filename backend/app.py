@@ -46,16 +46,27 @@ FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "*")
 @app.after_request
 def add_cors_headers(response):
     origin = request.headers.get("Origin")
-    if FRONTEND_ORIGIN == "*" or origin == FRONTEND_ORIGIN:
-        response.headers["Access-Control-Allow-Origin"] = origin or "*"
-    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+
+    if FRONTEND_ORIGIN == "*":
+        response.headers["Access-Control-Allow-Origin"] = "*"
+    elif origin == FRONTEND_ORIGIN:
+        response.headers["Access-Control-Allow-Origin"] = origin
+
+    response.headers["Access-Control-Allow-Headers"] = (
+        "Content-Type, Authorization, X-Requested-With"
+    )
+    response.headers["Access-Control-Allow-Methods"] = (
+        "GET, POST, OPTIONS"
+    )
     response.headers["Vary"] = "Origin"
+
     return response
 
-@app.route("/<path:path>", methods=["OPTIONS"])
+
+@app.route("/api/<path:path>", methods=["OPTIONS"])
 def cors_preflight(path):
     return ("", 204)
+
 
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024   
 

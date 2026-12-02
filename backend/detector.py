@@ -683,7 +683,7 @@ def analyse_video(path, classifier):
 
         # Sample at most 1 frame per second
         samples_per_second = 1
-        max_samples = 180
+        max_samples = 60
 
         step = max(1, round(fps / samples_per_second))
 
@@ -698,19 +698,21 @@ def analyse_video(path, classifier):
         best_in_bucket = {}
         batch = []
 
+        
         def score_batch():
             if not batch:
                 return
-
-            frames = [frame for _, frame in batch]
-            scores = classifier.predict_batch(frames)
-
-            for (moment, frame), score in zip(batch, scores):
+        
+            # Process one frame at a time to reduce peak memory usage.
+            for moment, frame in batch:
+        
+                score = classifier.predict(frame)
+        
                 times.append(round(moment, 2))
                 probabilities.append(round(float(score), 4))
-
+        
                 bucket = int(moment // 2)
-
+        
                 if (
                     bucket not in best_in_bucket
                     or score > best_in_bucket[bucket][0]
@@ -720,8 +722,9 @@ def analyse_video(path, classifier):
                         moment,
                         frame.copy()
                     )
-
+        
             batch.clear()
+
 
         index = 0
 

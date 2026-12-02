@@ -39,6 +39,22 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 app = Flask(__name__)
+
+CORS(
+    app,
+    resources={
+        r"/*": {
+            "origins": [
+                "https://weapon-detector-system.vercel.app"
+            ]
+        }
+    },
+    methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "X-Requested-With"],
+    max_age=86400
+)
+
+app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024
 # Allow the separately hosted Vercel frontend to call this API.
 # Set FRONTEND_ORIGIN on Render to your exact Vercel URL for production.
 FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "*")

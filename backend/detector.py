@@ -376,16 +376,71 @@ class StreamMonitor:
     # ----- start / stop -----------------------------------------
 
     def start(self, source):
+        self.stop()
+    
+        session = _Session(source)
+    
+        with self.lock:
+            self.session = session
+    
+        threading.Thread(target=self._reader_loop, args=(session,), daemon=True).start()
+        threading.Thread(target=self._inference_loop, args=(session,), daemon=True).start()
+
+
+    
+    def start_browser(self):
+        """Start a live session whose frames arrive from the user's browser."""
 
         self.stop()
 
-        session = _Session(source)
+        session = _Session("Browser camera")
 
         with self.lock:
             self.session = session
 
-        threading.Thread(target=self._reader_loop, args=(session,), daemon=True).start()
-        threading.Thread(target=self._inference_loop, args=(session,), daemon=True).start()
+        session.state = "connecting"
+        session.message = "Waiting for browser camera frames."
+
+        return self.status()
+
+    def process_browser_frame(self, frame):
+        """Score one frame captured by the user's browser."""
+
+        with self.lock:
+            session = self.session
+
+        if session is None or session.source != "Browser camera":
+            raise RuntimeError("Browser camera session is not running.")
+
+        if frame is None or frame.size == 0:
+            raise ValueError("Received an empty camera frame.")
+
+        started = time.time()
+
+        with session.lock:
+            session.frame = frame.copy()
+            session.frame_id += 1
+            session.resolution = f"{frame.shape[1]}x{frame.shape[0]}"
+
+            previous_time = getattr(session, "browser_frame_time", None)
+
+            if previous_time is not None:
+                elapsed = time.time() - previous_time
+                if elapsed > 0:
+                    session.fps = 1.0 / elapsed
+
+            session.browser_frame_time = time.time()
+
+        probability = self.classifier.predict(frame)
+
+        session.inference_ms = (time.time() - started) * 1000
+        session.state = "live"
+        session.message = ""
+
+        self._update_verdict(session, probability, frame)
+
+        return self.status()
+
 
     def stop(self):
 

@@ -653,83 +653,132 @@ def _jpeg_data_uri(frame, width=480):
     return "data:image/jpeg;base64," + base64.b64encode(jpeg.tobytes()).decode()
 
 
+
 def analyse_video(path, classifier):
     """
-    Score a video at regular intervals.
-
-    Returns the probability of every sampled frame (so the browser can redraw
-    the timeline when the threshold changes) plus the most suspicious frames
-    as small pictures.
+    Analyse an uploaded video using a limited number of sampled frames.
+    Returns probabilities and the most suspicious frames.
     """
 
     capture = cv2.VideoCapture(str(path))
 
     if not capture.isOpened():
-        raise ValueError("Could not open the video.")
-
-    fps = capture.get(cv2.CAP_PROP_FPS) or 25
-    total_frames = int(capture.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
-
-    step = max(1, round(fps / VIDEO_SAMPLES_PER_SECOND))
-
-    if total_frames and total_frames / step > VIDEO_MAX_SAMPLES:
-        step = math.ceil(total_frames / VIDEO_MAX_SAMPLES)
-
-    times, probabilities = [], []
-    best_in_bucket = {}      # one picture per 2-second bucket: (probability, time, frame)
-    batch = []               # frames waiting to be scored together
-
-    def score_batch():
-
-        scores = classifier.predict_batch([frame for _, frame in batch])
-
-        for (moment, frame), score in zip(batch, scores):
-            times.append(round(moment, 2))
-            probabilities.append(round(score, 4))
-
-            bucket = int(moment // 2)
-            if bucket not in best_in_bucket or score > best_in_bucket[bucket][0]:
-                best_in_bucket[bucket] = (score, moment, frame)
-
-        batch.clear()
+        capture.release()
+        raise ValueError("Could not open the video. Please upload a valid video.")
 
     started = time.time()
-    index = 0
 
-    while capture.grab():
+    try:
+        # Read video metadata safely
+        fps = capture.get(cv2.CAP_PROP_FPS)
+        total_frames = capture.get(cv2.CAP_PROP_FRAME_COUNT)
 
-        if index % step == 0:
-            success, frame = capture.retrieve()
+        if not math.isfinite(fps) or fps <= 0:
+            fps = 25.0
 
-            if success:
-                # keep a reduced copy so memory stays small for long videos
-                batch.append((index / fps, shrink(frame, 640)))
+        if not math.isfinite(total_frames) or total_frames < 0:
+            total_frames = 0
 
-                if len(batch) >= 16:
-                    score_batch()
+        total_frames = int(total_frames)
 
-        index += 1
+        # Sample at most 1 frame per second
+        samples_per_second = 1
+        max_samples = 180
 
-    capture.release()
+        step = max(1, round(fps / samples_per_second))
 
-    if batch:
-        score_batch()
+        if total_frames > 0:
+            estimated_samples = math.ceil(total_frames / step)
 
-    if not times:
-        raise ValueError("No frames could be read from this video.")
+            if estimated_samples > max_samples:
+                step = max(step, math.ceil(total_frames / max_samples))
 
-    best = sorted(best_in_bucket.values(), key=lambda item: item[0], reverse=True)
-    best = best[:VIDEO_TOP_FRAMES]
-    best.sort(key=lambda item: item[1])
+        times = []
+        probabilities = []
+        best_in_bucket = {}
+        batch = []
 
-    return {
-        "duration": round(index / fps, 2),
-        "fps": round(fps, 2),
-        "times": times,
-        "probabilities": probabilities,
-        "top_frames": [
-            {"t": round(moment, 2), "p": round(score, 4), "image": _jpeg_data_uri(frame)}
-            for score, moment, frame in best
-        ],
-        "analysis_seconds": round(time.time() - started, 1),
-    }
+        def score_batch():
+            if not batch:
+                return
+
+            frames = [frame for _, frame in batch]
+            scores = classifier.predict_batch(frames)
+
+            for (moment, frame), score in zip(batch, scores):
+                times.append(round(moment, 2))
+                probabilities.append(round(float(score), 4))
+
+                bucket = int(moment // 2)
+
+                if (
+                    bucket not in best_in_bucket
+                    or score > best_in_bucket[bucket][0]
+                ):
+                    best_in_bucket[bucket] = (
+                        float(score),
+                        moment,
+                        frame.copy()
+                    )
+
+            batch.clear()
+
+        index = 0
+
+        while True:
+            success = capture.grab()
+
+            if not success:
+                break
+
+            if index % step == 0:
+                success, frame = capture.retrieve()
+
+                if success and frame is not None:
+                    reduced_frame = shrink(frame, 640)
+                    batch.append((index / fps, reduced_frame))
+
+                    # Smaller batches reduce peak memory use
+                    if len(batch) >= 4:
+                        score_batch()
+
+            index += 1
+
+        if batch:
+            score_batch()
+
+        if not times:
+            raise ValueError(
+                "No frames could be read. Try another video file."
+            )
+
+        # Keep the most suspicious frames
+        best = sorted(
+            best_in_bucket.values(),
+            key=lambda item: item[0],
+            reverse=True
+        )
+
+        best = best[:VIDEO_TOP_FRAMES]
+        best.sort(key=lambda item: item[1])
+
+        duration = index / fps
+
+        return {
+            "duration": round(duration, 2),
+            "fps": round(fps, 2),
+            "times": times,
+            "probabilities": probabilities,
+            "top_frames": [
+                {
+                    "t": round(moment, 2),
+                    "p": round(score, 4),
+                    "image": _jpeg_data_uri(frame)
+                }
+                for score, moment, frame in best
+            ],
+            "analysis_seconds": round(time.time() - started, 1)
+        }
+
+    finally:
+        capture.release()

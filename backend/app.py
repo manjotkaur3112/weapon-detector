@@ -155,36 +155,65 @@ def info():
     })
 
 
-
 @app.route("/api/image", methods=["POST"])
 def check_image():
 
     if not classifier.ready:
         return model_unavailable()
 
-    file = request.files.get("file")
+    try:
+        file = request.files.get("file")
 
-    if file is None or not file.filename:
-        return jsonify({"error": "Please choose an image."}), 400
+        if file is None or not file.filename:
+            return jsonify({"error": "Please choose an image."}), 400
 
-    if not allowed_file(file.filename, IMAGE_EXTENSIONS):
-        return jsonify({"error": "Use a JPG, PNG, BMP or WebP image."}), 400
+        if not allowed_file(file.filename, IMAGE_EXTENSIONS):
+            return jsonify({
+                "error": "Use a JPG, PNG, BMP or WebP image."
+            }), 400
 
-    data = np.frombuffer(file.read(), np.uint8)
-    image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+        data = np.frombuffer(file.read(), np.uint8)
 
-    if image is None:
-        return jsonify({"error": "This image could not be read."}), 400
+        if data.size == 0:
+            return jsonify({"error": "The uploaded image is empty."}), 400
 
-    started = time.time()
-    probability = classifier.predict(image)
+        image = cv2.imdecode(data, cv2.IMREAD_COLOR)
 
-    return jsonify({
-        "probability": round(probability, 4),
-        "width": image.shape[1],
-        "height": image.shape[0],
-        "inference_ms": round((time.time() - started) * 1000),
-    })
+        if image is None:
+            return jsonify({
+                "error": "This image could not be read."
+            }), 400
+
+        height, width = image.shape[:2]
+
+        print(f"IMAGE RECEIVED: {width}x{height}", flush=True)
+
+        started = time.time()
+
+        probability = classifier.predict(image)
+
+        inference_time = round((time.time() - started) * 1000)
+
+        print(
+            f"IMAGE PREDICTION SUCCESS: {probability:.4f}",
+            flush=True
+        )
+
+        return jsonify({
+            "probability": round(probability, 4),
+            "width": width,
+            "height": height,
+            "inference_ms": inference_time,
+        })
+
+    except Exception as error:
+
+        app.logger.exception("IMAGE PREDICTION FAILED")
+
+        return jsonify({
+            "error": "Image prediction failed. Check backend logs.",
+            "details": str(error)
+        }), 500
 
 
 

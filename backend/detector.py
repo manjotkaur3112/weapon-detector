@@ -21,6 +21,10 @@ import os
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
+# Limit TensorFlow CPU usage on Render
+os.environ.setdefault("TF_NUM_INTRAOP_THREADS", "1")
+os.environ.setdefault("TF_NUM_INTEROP_THREADS", "1")
+
 import base64
 import math
 import socket
@@ -35,6 +39,11 @@ import cv2
 import numpy as np
 import tensorflow as tf
 from tensorflow.keras.applications.mobilenet_v2 import preprocess_input
+try:
+    tf.config.threading.set_intra_op_parallelism_threads(1)
+    tf.config.threading.set_inter_op_parallelism_threads(1)
+except RuntimeError:
+    pass
 
 
 # ---------------------------------------------------------------
@@ -114,28 +123,34 @@ class WeaponClassifier:
                 f"from your Drive into the 'model' folder."
             )
             return
-
+    
         try:
-            # compile=False: we only need predictions, not the training setup
-            self.model = tf.keras.models.load_model(self.path, compile=False)
+            print("MODEL: Loading model...", flush=True)
+    
+            self.model = tf.keras.models.load_model(
+                self.path,
+                compile=False
+            )
+    
             self.image_size = int(self.model.input_shape[1])
-
-            # A compiled function is about 8x faster than calling the model
-            # directly, which matters for live video.
-            @tf.function(input_signature=[
-                tf.TensorSpec([None, self.image_size, self.image_size, 3], tf.float32)
-            ])
-            def run(batch):
-                return self.model(batch, training=False)
-
-            self._run = run
-
-            # Warm-up call so the first real prediction is not slow
-            self.predict_batch([np.zeros((self.image_size, self.image_size, 3), np.uint8)])
-
+    
+            print("MODEL: Loaded successfully.", flush=True)
+            print("MODEL: Running warm-up prediction...", flush=True)
+    
+            dummy = np.zeros(
+                (1, self.image_size, self.image_size, 3),
+                dtype=np.float32
+            )
+    
+            output = self.model(dummy, training=False)
+            np.asarray(output)
+    
+            print("MODEL: Warm-up successful.", flush=True)
+    
         except Exception as error:
             self.model = None
             self.error = f"Could not load the model: {error}"
+            print(f"MODEL ERROR: {error}", flush=True)
 
     @property
     def ready(self):
@@ -152,14 +167,24 @@ class WeaponClassifier:
         return preprocess_input(rgb)
 
     def predict_batch(self, frames_bgr):
-        """Return a list of weapon probabilities, one per frame."""
-
-        batch = np.stack([self._prepare(f) for f in frames_bgr])
-
+        """Return weapon probabilities for the supplied frames."""
+    
+        print("PREDICTION: Preparing image...", flush=True)
+    
+        batch = np.stack([
+            self._prepare(frame) for frame in frames_bgr
+        ]).astype(np.float32)
+    
+        print("PREDICTION: Starting model inference...", flush=True)
+    
         with self._lock:
-            output = self._run(batch)
-
-        return [float(p) for p in np.asarray(output).reshape(-1)]
+            output = self.model(batch, training=False)
+    
+        probabilities = np.asarray(output).reshape(-1)
+    
+        print("PREDICTION: Completed successfully.", flush=True)
+    
+        return [float(p) for p in probabilities]
 
     def predict(self, frame_bgr):
         return self.predict_batch([frame_bgr])[0]

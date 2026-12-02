@@ -325,6 +325,68 @@ def check_video():
 # LIVE CAMERA
 # --------------------------------------------------
 
+
+@app.route("/api/live/browser/start", methods=["POST"])
+def live_browser_start():
+
+    if not classifier.ready:
+        return model_unavailable()
+
+    try:
+        result = monitor.start_browser()
+        app.logger.info("BROWSER CAMERA SESSION STARTED")
+        return jsonify(result)
+
+    except Exception as error:
+        app.logger.exception("BROWSER CAMERA START FAILED")
+
+        return jsonify({
+            "error": "Could not start browser camera detection.",
+            "details": str(error),
+        }), 500
+
+
+@app.route("/api/live/frame", methods=["POST"])
+def live_browser_frame():
+
+    if not classifier.ready:
+        return model_unavailable()
+
+    try:
+        file = request.files.get("frame")
+
+        if file is None:
+            return jsonify({"error": "No camera frame received."}), 400
+
+        image_data = np.frombuffer(file.read(), np.uint8)
+
+        if image_data.size == 0:
+            return jsonify({"error": "Received an empty camera frame."}), 400
+
+        frame = cv2.imdecode(image_data, cv2.IMREAD_COLOR)
+
+        if frame is None:
+            return jsonify({"error": "Could not decode camera frame."}), 400
+
+        result = monitor.process_browser_frame(frame)
+
+        return jsonify(result)
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    except RuntimeError as error:
+        return jsonify({"error": str(error)}), 409
+
+    except Exception as error:
+        app.logger.exception("BROWSER CAMERA FRAME FAILED")
+
+        return jsonify({
+            "error": "Browser camera prediction failed.",
+            "details": str(error),
+        }), 500
+
+
 @app.route("/api/live/start", methods=["POST"])
 def live_start():
 

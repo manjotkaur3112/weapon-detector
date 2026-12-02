@@ -19,7 +19,6 @@ from flask import (
     Flask,
     Response,
     jsonify,
-    render_template,
     request,
     send_from_directory,
 )
@@ -40,6 +39,24 @@ UPLOAD_FOLDER = os.path.join(BASE_DIR, "uploads")
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
 app = Flask(__name__)
+# Allow the separately hosted Vercel frontend to call this API.
+# Set FRONTEND_ORIGIN on Render to your exact Vercel URL for production.
+FRONTEND_ORIGIN = os.environ.get("FRONTEND_ORIGIN", "*")
+
+@app.after_request
+def add_cors_headers(response):
+    origin = request.headers.get("Origin")
+    if FRONTEND_ORIGIN == "*" or origin == FRONTEND_ORIGIN:
+        response.headers["Access-Control-Allow-Origin"] = origin or "*"
+    response.headers["Access-Control-Allow-Headers"] = "Content-Type"
+    response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
+    response.headers["Vary"] = "Origin"
+    return response
+
+@app.route("/<path:path>", methods=["OPTIONS"])
+def cors_preflight(path):
+    return ("", 204)
+
 app.config["MAX_CONTENT_LENGTH"] = 100 * 1024 * 1024   
 
 IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "bmp", "webp"}
@@ -88,9 +105,11 @@ def model_unavailable():
 
 @app.route("/")
 def home():
-
-    return render_template("index.html")
-
+    return {
+        "status": "success",
+        "message": "Weapon Detector API is running",
+        "frontend": "http://127.0.0.1:5500"
+    }
 
 @app.route("/api/info")
 def info():
@@ -265,10 +284,10 @@ def file_too_large(error):
 if __name__ == "__main__":
 
     print("\n  Weapon Detector is running")
-    print("  This computer : http://127.0.0.1:5000")
-    print(f"  Phone / LAN   : http://{lan_ip()}:5000\n")
+    print("  This computer : http://127.0.0.1:3000")
+    print(f"  Phone / LAN   : http://{lan_ip()}:3000\n")
 
     if not classifier.ready:
         print(f"  WARNING: {classifier.error}\n")
 
-    app.run(host="0.0.0.0", port=5000, debug=False, threaded=True)
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 3000)), debug=False, threaded=True)

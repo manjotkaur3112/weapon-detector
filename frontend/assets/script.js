@@ -59,8 +59,14 @@ function percent(p) {
     return Math.round(p * 100) + "%";
 }
 
+// Set the deployed Flask API URL in assets/config.js.
+const API_BASE = (window.WEAPON_API_URL || "http://127.0.0.1:3000").replace(/\/$/, "");
+function backendUrl(path) {
+    return API_BASE + (path.startsWith("/") ? path : "/" + path);
+}
+
 async function api(url, options) {
-    const response = await fetch(url, options);
+    const response = await fetch(backendUrl(url), options);
     let data = {};
 
     try { data = await response.json(); } catch (e) { /* not JSON */ }
@@ -487,7 +493,7 @@ function beginLive() {
     sourceInput.disabled = true;
 
     // the browser keeps this request open and shows each new frame
-    $("liveImg").src = "/live.mjpg?t=" + Date.now();
+    $("liveImg").src = backendUrl("/live.mjpg") + "?t=" + Date.now();
 
     renderLiveIdle("connecting");
 
@@ -647,14 +653,14 @@ async function loadAlerts() {
 
         const link = document.createElement("a");
         link.className = "alert-item";
-        link.href = alert.image;
+        link.href = backendUrl(alert.image);
         link.target = "_blank";
         link.rel = "noopener";
         link.style.color = "inherit";
         link.style.textDecoration = "none";
 
         const img = document.createElement("img");
-        img.src = alert.image;
+        img.src = backendUrl(alert.image);
         img.alt = "Snapshot taken at " + alert.time;
         img.loading = "lazy";
 

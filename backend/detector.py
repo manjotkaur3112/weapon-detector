@@ -45,7 +45,7 @@ BASE_DIR = Path(__file__).resolve().parent
 MODEL_DIR = BASE_DIR / "model"
 ALERT_DIR = BASE_DIR / "alerts"
 
-MODEL_FILE_NAME = "mobilenetv2_weapon_classifier.keras"   # saved by train.ipynb
+MODEL_FILE_NAME = "weapon_model.keras"   # saved by train.ipynb
 
 # A frame counts as a "hit" when its weapon probability reaches this value.
 # Higher value = fewer false alarms, but a weapon may be missed.

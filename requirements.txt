@@ -1,7 +1,0 @@
-# Use the same TensorFlow version you trained with (train.ipynb used 2.21).
-# A .keras file saved by a newer Keras may not load in an older one.
-tensorflow>=2.16
-Flask>=3.0
-numpy>=1.26
-opencv-python>=4.9
-gunicorn

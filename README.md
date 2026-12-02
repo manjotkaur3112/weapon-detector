@@ -1,117 +1,57 @@
-# Weapon Detector (low false-positive screening)
+# Weapon Detector — Vercel frontend + Render backend
 
-A Flask + TensorFlow web app that uses the MobileNetV2 model trained in
-`train.ipynb` to screen **live RTSP streams (for example a phone camera)**,
-images and videos for weapons.
-
-The model is an image **classifier** (Weapon / Non-Weapon), so it gives one
-weapon score per frame. It does not draw boxes around objects.
-
-## What you can do
-
-| Tab | What it does |
-|---|---|
-| Live stream | Connect to an RTSP / HTTP stream or a webcam, see a live verdict, a 30-second score chart and saved alert snapshots |
-| Image | Score one image |
-| Video | Score a video file about 4 times a second, see a timeline and the highest-scoring frames |
-
-To keep false alarms low, two things are adjustable:
-
-* **Alert threshold** - a frame only counts as a hit when its score reaches this value.
-* **Confirm before alerting** - an alert needs several hits in the last few checks
-  (default 3 of 5), so one odd frame never raises an alarm.
-
-## Setup
-
-1. Download `mobilenetv2_weapon_classifier.keras` from your Google Drive
-   (saved by the last cells of `train.ipynb`) and put it in the **`model/`** folder.
-2. Create and activate a virtual environment, then install the packages:
-
-```powershell
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-```
-
-3. Start the app:
-
-```powershell
-python app.py
-```
-
-4. Open http://127.0.0.1:5000
-
-The top right of the page shows **Model ready** when the model loaded.
-If it says *Model not loaded*, the banner under the header tells you why.
-
-> Use the same TensorFlow version you trained with (the notebook used 2.21).
-> A `.keras` file saved by a newer Keras may fail to load in an older one.
-
-## Using a phone as the camera (RTSP)
-
-1. Connect the phone and the computer to the **same Wi-Fi network**.
-2. Install an IP camera app on the phone that offers an RTSP address
-   (for example *IP Webcam* on Android) and start its server.
-3. Copy the RTSP address the app shows, for example
-   `rtsp://192.168.1.23:8080/h264_ulaw.sdp`.
-4. Paste it into **Stream address** on the Live stream tab and select **Start screening**.
-
-Tips
-
-* The address format depends on the app - always use the one the app displays.
-* If RTSP will not connect, many apps also give an `http://.../video` address. That works too.
-* Enter `0` to use the webcam of the computer that runs the app.
-* To **open the dashboard on the phone**, visit the "Phone / LAN" address printed in the
-  terminal when the app starts (for example `http://192.168.1.10:5000`).
-  Windows Firewall may ask to allow Python on private networks - allow it.
-* The server listens on your local network. Do not expose port 5000 to the internet.
-
-## Choosing a good threshold
-
-At the default 0.5 cut-off, the notebook's test results flag about 31% of
-non-weapon images (non-weapon recall 0.69). Raising the threshold trades a few
-missed weapons for far fewer false alarms. To pick a value from data, add this
-cell at the end of `train.ipynb` and use the printed threshold in the app:
-
-```python
-from sklearn.metrics import roc_curve
-
-y_prob = model.predict(test_ds).ravel()          # or valid_ds
-fpr, tpr, thresholds = roc_curve(y_test, y_prob)
-
-for target in (0.10, 0.05, 0.02):
-    i = np.searchsorted(fpr, target, side="right") - 1
-    print(f"False-positive rate <= {target:.0%}: threshold {thresholds[i]:.2f}, "
-          f"weapon recall {tpr[i]:.0%}")
-```
-
-## Project structure
+## New structure
 
 ```text
 weapon-detector/
-├── app.py            Flask routes
-├── detector.py       Model loading, live RTSP monitor, video analysis
-├── requirements.txt
-├── train.ipynb       Training notebook (unchanged)
-├── model/            Put mobilenetv2_weapon_classifier.keras here
-├── templates/        base.html, index.html
-├── static/           style.css, script.js
+├── backend/                 # Deploy this folder as a Render Web Service
+│   ├── app.py
+│   ├── detector.py
+│   ├── requirements.txt
+│   ├── model/
+│   │   └── weapon_model.keras
+│   ├── alerts/
+│   └── uploads/
+└── frontend/                # Deploy this folder to Vercel
+    ├── index.html
+    ├── vercel.json
+    └── assets/
+        ├── config.js
+        ├── script.js
+        └── style.css
 ```
 
-## Settings in detector.py
+## Deploy backend to Render
 
-| Name | Meaning | Default |
-|---|---|---|
-| `DEFAULT_THRESHOLD` | Starting threshold | 0.80 |
-| `DEFAULT_CONFIRM_HITS` / `DEFAULT_CONFIRM_WINDOW` | Hits needed in the last N checks | 3 of 5 |
-| `INFERENCE_FPS` | Live checks per second | 4 |
-| `ALERT_COOLDOWN_SECONDS` | Minimum gap between saved alerts | 10 |
+1. Push this project to GitHub.
+2. In Render, create **New → Web Service**, select the repository.
+3. Set **Root Directory** to `backend`.
+4. Runtime: Python.
+5. Build command: `pip install -r requirements.txt`
+6. Start command: `gunicorn app:app --workers 1 --threads 4 --timeout 300`
+7. Add environment variable `FRONTEND_ORIGIN` with your exact Vercel URL, e.g. `https://your-project.vercel.app`.
+8. Deploy and copy the Render service URL.
 
-## Troubleshooting
+The included model is a TensorFlow `.keras` file. TensorFlow is large, so it belongs on Render, not in a Vercel Function. Choose a Render instance with enough RAM for TensorFlow; free instances may sleep or run out of memory.
 
-| Problem | What to try |
-|---|---|
-| "Cannot reach the camera" | Check the phone app is running, both devices are on the same Wi-Fi, and the address is exactly as the app shows |
-| Model not loaded | Confirm the `.keras` file is in `model/` and TensorFlow matches the training version |
-| Live view is slow | Lower the camera resolution in the phone app (720p is plenty) |
-| Video will not play in the page | The analysis is still valid; try converting to MP4 (H.264) |
+## Deploy frontend to Vercel
+
+1. In Vercel, import the same GitHub repository.
+2. Set **Root Directory** to `frontend`.
+3. Framework Preset: Other.
+4. Build command: leave empty.
+5. Output Directory: `.`.
+6. Before deploying, edit `frontend/assets/config.js` and replace `https://YOUR-RENDER-BACKEND.onrender.com` with your real Render URL.
+7. Deploy.
+
+## Important: bounding boxes
+
+The current `weapon_model.keras` is a **binary image classifier**, not an object-detection model. It returns one weapon probability for the whole image. It does not return object coordinates, so drawing a box around the actual weapon would be fabricated and unreliable.
+
+To produce genuine bounding boxes, train/use an object detector (for example YOLO) with bounding-box annotations and class labels, then integrate its inference output (`x1, y1, x2, y2, confidence, class`) into `/api/image`, video frame analysis, and live-stream frames. The current classifier can remain as an image-level secondary screening score if desired.
+
+## Current deployment limitations
+
+- The browser camera (`0`) means the camera attached to the machine running the backend. A Render server cannot access the visitor's laptop webcam directly.
+- RTSP/IP camera streams must be reachable from the Render server; private home-network RTSP addresses normally are not reachable from Render.
+- The app currently stores alert images on local disk. Render ephemeral files can be lost on redeploy/restart; use persistent storage or object storage for durable alerts.
